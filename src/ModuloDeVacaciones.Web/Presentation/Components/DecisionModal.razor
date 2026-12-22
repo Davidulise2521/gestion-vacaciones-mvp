@@ -1,0 +1,90 @@
+@if (Visible && Solicitud is not null)
+{
+    <div class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="dec-modal-title">
+        <div class="modal-dialog" style="max-width: 540px;">
+            <div class="modal-header">
+                <div>
+                    <h3 id="dec-modal-title" class="modal-title">Sugerir otra fecha / Rechazar solicitud</h3>
+                    <div class="text-muted text-sm">
+                        @Solicitud.Solicitud.SolicitudId · @Solicitud.Empleado.NombreCompleto (@Solicitud.Area.Nombre)
+                    </div>
+                </div>
+                <button type="button" class="modal-close" aria-label="Cerrar" @onclick="OnCancelar">✕</button>
+            </div>
+
+            <div class="modal-body">
+                @if (!string.IsNullOrWhiteSpace(_error))
+                {
+                    <div class="alert alert-error">@_error</div>
+                }
+
+                <div class="alert alert-info" style="margin-bottom: 0.9rem;">
+                    Periodo solicitado: <strong>@Solicitud.Solicitud.FechaInicio.ToString("dd/MM/yyyy")</strong> al
+                    <strong>@Solicitud.Solicitud.FechaFin.ToString("dd/MM/yyyy")</strong> (@Solicitud.Solicitud.DiasSolicitados días).
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Sugerencias rápidas</label>
+                    <div class="chip-group">
+                        <button type="button" class="chip" @onclick="@(() => _comentario = "Cupo del área priorizado para otro colaborador en esas fechas; se sugiere reprogramar para la siguiente semana disponible.")">
+                            Sugerir siguiente semana
+                        </button>
+                        <button type="button" class="chip" @onclick="@(() => _comentario = "Cierre operativo de mes en el área; favor de seleccionar un bloque alterno dentro de tu vigencia de 2 meses.")">
+                            Cierre operativo
+                        </button>
+                    </div>
+                </div>
+
+                <div class="form-group" style="margin-bottom: 0;">
+                    <label class="form-label" for="dec-comment">Comentario obligatorio para el colaborador</label>
+                    <textarea id="dec-comment" class="form-control" rows="4" @bind="_comentario"
+                              placeholder="Indica el motivo operativo y sugiere fechas alternas disponibles..."></textarea>
+                </div>
+            </div>
+
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline" @onclick="OnCancelar">Cancelar</button>
+                <button type="button" class="btn btn-danger" disabled="@_procesando" @onclick="ConfirmarAsync">
+                    @(_procesando ? "Procesando..." : "Confirmar rechazo / sugerencia")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public SolicitudDetalleDto? Solicitud { get; set; }
+    [Parameter] public EventCallback OnCancelar { get; set; }
+    [Parameter] public EventCallback<string> OnConfirmar { get; set; }
+
+    private string _comentario = string.Empty;
+    private string? _error;
+    private bool _procesando;
+    private bool _wasVisible;
+
+    protected override void OnParametersSet()
+    {
+        if (Visible && !_wasVisible)
+        {
+            _comentario = string.Empty;
+            _error = null;
+            _procesando = false;
+        }
+        _wasVisible = Visible;
+    }
+
+    private async Task ConfirmarAsync()
+    {
+        _error = null;
+        if (string.IsNullOrWhiteSpace(_comentario) || _comentario.Trim().Length < 5)
+        {
+            _error = "El comentario es obligatorio (mínimo 5 caracteres) para orientar al colaborador.";
+            return;
+        }
+
+        _procesando = true;
+        await OnConfirmar.InvokeAsync(_comentario.Trim());
+        _procesando = false;
+    }
+}

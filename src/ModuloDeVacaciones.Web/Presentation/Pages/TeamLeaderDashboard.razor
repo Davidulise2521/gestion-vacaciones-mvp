@@ -1,0 +1,398 @@
+@page "/team-leader"
+@inject IAuthService AuthService
+@inject IVacationWorkflowService WorkflowService
+@inject IClockService Clock
+@inject NavigationManager Navigation
+
+<PageTitle>Bandeja Team Leader · Gestión de Vacaciones</PageTitle>
+
+@if (_cargando)
+{
+    <div class="card" style="text-align: center; padding: 3rem;">Cargando bandeja operativa del equipo…</div>
+}
+else
+{
+    <div class="page-header">
+        <div>
+            <h1 class="page-title">Bandeja Operativa · Team Leader</h1>
+            <p class="page-subtitle">
+                Áreas coordinadas: <strong>@string.Join(", ", _areasAsignadas.Select(a => a.Nombre))</strong> ·
+                Ordenamiento automático por menor número de incidencias (últimos 90 días).
+            </p>
+        </div>
+        <button type="button" class="btn btn-primary" @onclick="() => _mostrarModalIncidencia = true">
+            + Registrar incidencia
+        </button>
+    </div>
+
+    <!-- KPIs TL -->
+    <section class="kpi-grid">
+        <article class="kpi-card tone-amber">
+            <span class="kpi-label">Pendientes de revisión</span>
+            <span class="kpi-value">@_bandejaCompleta.Count(x => x.Solicitud.Estatus == EstatusSolicitud.PendienteTL)</span>
+            <span class="kpi-helper">Ordenadas por prioridad operativa</span>
+        </article>
+        <article class="kpi-card tone-red">
+            <span class="kpi-label">Conflictos de fechas</span>
+            <span class="kpi-value">@_bandejaCompleta.Count(x => x.Solicitud.Estatus == EstatusSolicitud.PendienteTL && x.TieneConflictoCercano)</span>
+            <span class="kpi-helper">Traslapes o cercanía ±3 días en misma área</span>
+        </article>
+        <article class="kpi-card tone-green">
+            <span class="kpi-label">Equipo activo a cargo</span>
+            <span class="kpi-value">@_equipo.Count</span>
+            <span class="kpi-helper">Distribuido en @_areasAsignadas.Count área(s)</span>
+        </article>
+        <article class="kpi-card tone-indigo">
+            <span class="kpi-label">Incidencias (90 días)</span>
+            <span class="kpi-value">@_incidenciasEquipo.Count</span>
+            <span class="kpi-helper">Ponderan prioridad sin bloquear solicitudes</span>
+        </article>
+    </section>
+
+    <!-- Bandeja Priorizada -->
+    <section class="card section-gap">
+        <div class="card-header">
+            <div>
+                <h2 class="card-title">Bandeja de Solicitudes Priorizada</h2>
+                <p class="card-desc">Semáforo de incidencias (90 días): Verde = 0 · Ámbar = 1–2 · Rojo = 3+.</p>
+            </div>
+            <div style="display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center;">
+                <select class="form-control" style="width: auto; min-width: 170px;" @onchange="OnAreaFilterChangedAsync">
+                    <option value="">Todas mis áreas</option>
+                    @foreach (var area in _areasAsignadas)
+                    {
+                        <option value="@area.AreaId" selected="@(_areaFiltro == area.AreaId)">@area.Nombre</option>
+                    }
+                </select>
+
+                <button type="button"
+                        class="btn @( _soloPendientes ? "btn-primary" : "btn-outline") btn-sm"
+                        @onclick="() => _soloPendientes = true">
+                    Pendientes (@_bandejaCompleta.Count(x => x.Solicitud.Estatus == EstatusSolicitud.PendienteTL))
+                </button>
+                <button type="button"
+                        class="btn @( !_soloPendientes ? "btn-primary" : "btn-outline") btn-sm"
+                        @onclick="() => _soloPendientes = false">
+                    Historial completo (@_bandejaCompleta.Count)
+                </button>
+            </div>
+        </div>
+
+        @{
+            var visibles = _soloPendientes
+                ? _bandejaCompleta.Where(x => x.Solicitud.Estatus == EstatusSolicitud.PendienteTL).ToList()
+                : _bandejaCompleta.ToList();
+        }
+
+        @if (visibles.Count == 0)
+        {
+            <div class="empty-state">No hay solicitudes en esta vista para los filtros seleccionados.</div>
+        }
+        else
+        {
+            <div class="stack">
+                @foreach (var item in visibles)
+                {
+                    var claseSemaforo = item.Prioridad.Semaforo switch
+                    {
+                        NivelSemaforoIncidencias.Verde => "badge-green",
+                        NivelSemaforoIncidencias.Ambar => "badge-amber",
+                        _ => "badge-red"
+                    };
+                    var puntoSemaforo = item.Prioridad.Semaforo switch
+                    {
+                        NivelSemaforoIncidencias.Verde => "green",
+                        NivelSemaforoIncidencias.Ambar => "amber",
+                        _ => "red"
+                    };
+
+                    <article class="request-item @(item.TieneConflictoCercano ? "has-conflict" : "")">
+                        <div class="request-top">
+                            <div>
+                                <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                                    <strong>@item.Empleado.NombreCompleto</strong>
+                                    <span class="badge badge-gray font-mono">@item.Empleado.WindId</span>
+                                    <span class="badge badge-blue">@item.Area.Nombre</span>
+                                    @if (item.Empleado.EsReingreso)
+                                    {
+                                        <span class="badge badge-indigo">Reingreso</span>
+                                    }
+                                </div>
+                                <div class="text-sm text-muted" style="margin-top: 0.25rem;">
+                                    Folio <span class="font-mono">@item.Solicitud.SolicitudId</span> ·
+                                    Solicitada el @item.Solicitud.FechaSolicitud.ToString("dd/MM/yyyy") ·
+                                    Vigencia: @item.Solicitud.FechaLimiteUso.ToString("dd/MM/yyyy")
+                                </div>
+                            </div>
+
+                            <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
+                                <span class="badge @claseSemaforo">
+                                    <span class="traffic-dot @puntoSemaforo"></span>
+                                    @item.Prioridad.TotalIncidencias90Dias incidencia(s) · Prioridad @item.Prioridad.PuntajePrioridad/100
+                                </span>
+                                <span class="badge @ClaseBadgeEstatus(item.Solicitud.Estatus)">
+                                    @EtiquetaEstatus(item.Solicitud.Estatus)
+                                </span>
+                            </div>
+                        </div>
+
+                        <div class="request-meta-grid">
+                            <span><strong>Periodo:</strong> @item.Solicitud.FechaInicio.ToString("dd/MM/yyyy") al @item.Solicitud.FechaFin.ToString("dd/MM/yyyy") (@item.Solicitud.DiasSolicitados días)</span>
+                            @if (!string.IsNullOrWhiteSpace(item.Solicitud.Comentarios))
+                            {
+                                <span><strong>Comentario:</strong> "@item.Solicitud.Comentarios"</span>
+                            }
+                        </div>
+
+                        @if (item.TieneConflictoCercano && !string.IsNullOrWhiteSpace(item.MensajeConflicto))
+                        {
+                            <div class="alert alert-warning" style="margin-top: 0.75rem; margin-bottom: 0;">
+                                <strong>⚠ Alerta de conflicto operativo:</strong> @item.MensajeConflicto
+                                Prioriza al colaborador con menor número de incidencias y mayor puntaje.
+                            </div>
+                        }
+
+                        @if (item.Prioridad.IncidenciasRecientes.Count > 0)
+                        {
+                            <details style="margin-top: 0.65rem; font-size: 0.82rem;">
+                                <summary style="cursor: pointer; color: var(--text-secondary); font-weight: 600;">
+                                    Ver detalle de @item.Prioridad.IncidenciasRecientes.Count incidencia(s) en los últimos 90 días (-@item.Prioridad.PesoPenalizacionTotal pts)
+                                </summary>
+                                <ul style="margin: 0.4rem 0 0; padding-left: 1.25rem; color: var(--text-secondary);">
+                                    @foreach (var inc in item.Prioridad.IncidenciasRecientes)
+                                    {
+                                        <li>
+                                            <strong>@inc.FechaIncidencia.ToString("dd/MM/yyyy")</strong> ·
+                                            @PriorityScoringService.ObtenerEtiquetaTipo(inc.Tipo) (-@inc.PesoPenalizacion pts):
+                                            @inc.Observaciones
+                                        </li>
+                                    }
+                                </ul>
+                            </details>
+                        }
+
+                        @if (item.Solicitud.Estatus == EstatusSolicitud.PendienteTL)
+                        {
+                            <div class="request-actions">
+                                <button type="button"
+                                        class="btn btn-success btn-sm"
+                                        disabled="@_procesando"
+                                        @onclick="() => PreAprobarAsync(item.Solicitud.SolicitudId)">
+                                    ✓ Pre-aprobar y enviar a Supervisor
+                                </button>
+                                <button type="button"
+                                        class="btn btn-outline-danger btn-sm"
+                                        disabled="@_procesando"
+                                        @onclick="() => AbrirModalRechazo(item)">
+                                    Sugerir otra fecha / Rechazar
+                                </button>
+                            </div>
+                        }
+                    </article>
+                }
+            </div>
+        }
+    </section>
+
+    <!-- Mapa de Calor / Timeline Operativo -->
+    <section class="section-gap">
+        <HeatmapTimeline Titulo="Mapa de Calor / Timeline Operativo de Mis Áreas"
+                         Inicio="_heatmapInicio"
+                         DiasVentana="_heatmapDias"
+                         Filas="_heatmapFilas"
+                         OnDesplazar="DesplazarHeatmapAsync"
+                         OnCambiarVentana="CambiarVentanaHeatmapAsync" />
+    </section>
+
+    <!-- Incidencias Recientes -->
+    <section class="card">
+        <div class="card-header">
+            <div>
+                <h2 class="card-title">Incidencias Recientes del Equipo (Últimos 90 días)</h2>
+                <p class="card-desc">Historial utilizado para calcular el puntaje de prioridad operativa.</p>
+            </div>
+        </div>
+
+        @if (_incidenciasEquipo.Count == 0)
+        {
+            <div class="empty-state">Tu equipo no registra incidencias en los últimos 90 días.</div>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>Fecha</th>
+                            <th>Colaborador</th>
+                            <th>Tipo</th>
+                            <th>Penalización</th>
+                            <th>Observaciones</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var inc in _incidenciasEquipo)
+                        {
+                            var emp = _equipo.FirstOrDefault(e => string.Equals(e.WindId, inc.WindId, StringComparison.OrdinalIgnoreCase));
+                            <tr>
+                                <td class="font-mono">@inc.FechaIncidencia.ToString("dd/MM/yyyy")</td>
+                                <td><strong>@(emp?.NombreCompleto ?? inc.WindId)</strong> <span class="text-muted font-mono">(@inc.WindId)</span></td>
+                                <td><span class="badge badge-amber">@PriorityScoringService.ObtenerEtiquetaTipo(inc.Tipo)</span></td>
+                                <td class="font-mono">-@inc.PesoPenalizacion pts</td>
+                                <td>@inc.Observaciones</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+
+<IncidenciaModal Visible="_mostrarModalIncidencia"
+                 Equipo="_equipo"
+                 Hoy="Clock.Today"
+                 OnCancelar="() => _mostrarModalIncidencia = false"
+                 OnGuardar="GuardarIncidenciaAsync" />
+
+<DecisionModal Visible="_solicitudARechazar is not null"
+               Solicitud="_solicitudARechazar"
+               OnCancelar="() => _solicitudARechazar = null"
+               OnConfirmar="ConfirmarRechazoAsync" />
+
+@if (!string.IsNullOrWhiteSpace(_toastMensaje))
+{
+    <div class="toast-banner @(_toastEsError ? "toast-error" : "")" role="status">
+        <span>@_toastMensaje</span>
+        <button type="button" class="toast-close" aria-label="Cerrar" @onclick="() => _toastMensaje = null">✕</button>
+    </div>
+}
+
+@code {
+    private bool _cargando = true;
+    private bool _procesando;
+    private bool _soloPendientes = true;
+    private int? _areaFiltro;
+
+    private IReadOnlyList<Area> _areasAsignadas = Array.Empty<Area>();
+    private IReadOnlyList<Empleado> _equipo = Array.Empty<Empleado>();
+    private IReadOnlyList<SolicitudDetalleDto> _bandejaCompleta = Array.Empty<SolicitudDetalleDto>();
+    private IReadOnlyList<Incidencia> _incidenciasEquipo = Array.Empty<Incidencia>();
+    private IReadOnlyList<HeatmapFilaAreaDto> _heatmapFilas = Array.Empty<HeatmapFilaAreaDto>();
+
+    private DateOnly _heatmapInicio;
+    private int _heatmapDias = 21;
+
+    private bool _mostrarModalIncidencia;
+    private SolicitudDetalleDto? _solicitudARechazar;
+    private string? _toastMensaje;
+    private bool _toastEsError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await AuthService.InitializeAsync();
+        if (!AuthService.IsAuthenticated || AuthService.CurrentUser is null)
+        {
+            Navigation.NavigateTo("login", replace: true);
+            return;
+        }
+
+        if (AuthService.CurrentUser.Rol == RolEmpleado.Empleado)
+        {
+            Navigation.NavigateTo("empleado", replace: true);
+            return;
+        }
+
+        _heatmapInicio = Clock.Today.AddDays(14);
+        await CargarTodoAsync();
+    }
+
+    private async Task CargarTodoAsync()
+    {
+        _cargando = true;
+        var user = AuthService.CurrentUser!;
+        var todasAreas = await WorkflowService.ObtenerAreasAsync();
+        var idsCargo = user.AreasACargo.Count > 0 ? user.AreasACargo : new List<int> { user.AreaId };
+
+        _areasAsignadas = todasAreas.Where(a => idsCargo.Contains(a.AreaId)).OrderBy(a => a.AreaId).ToList();
+        _equipo = await WorkflowService.ObtenerEquipoTeamLeaderAsync(user.WindId);
+        _bandejaCompleta = await WorkflowService.ObtenerBandejaTeamLeaderAsync(user.WindId, _areaFiltro);
+        _incidenciasEquipo = await WorkflowService.ObtenerIncidenciasRecientesEquipoAsync(user.WindId);
+        _heatmapFilas = await WorkflowService.ObtenerMapaCalorAsync(idsCargo, _heatmapInicio, _heatmapDias);
+        _cargando = false;
+    }
+
+    private async Task OnAreaFilterChangedAsync(ChangeEventArgs e)
+    {
+        _areaFiltro = int.TryParse(e.Value?.ToString(), out var id) ? id : null;
+        _bandejaCompleta = await WorkflowService.ObtenerBandejaTeamLeaderAsync(AuthService.CurrentUser!.WindId, _areaFiltro);
+    }
+
+    private async Task DesplazarHeatmapAsync(int dias)
+    {
+        _heatmapInicio = dias == 0 ? Clock.Today : _heatmapInicio.AddDays(dias);
+        var idsCargo = _areasAsignadas.Select(a => a.AreaId);
+        _heatmapFilas = await WorkflowService.ObtenerMapaCalorAsync(idsCargo, _heatmapInicio, _heatmapDias);
+    }
+
+    private async Task CambiarVentanaHeatmapAsync(int nuevaVentana)
+    {
+        _heatmapDias = nuevaVentana;
+        var idsCargo = _areasAsignadas.Select(a => a.AreaId);
+        _heatmapFilas = await WorkflowService.ObtenerMapaCalorAsync(idsCargo, _heatmapInicio, _heatmapDias);
+    }
+
+    private async Task PreAprobarAsync(string solicitudId)
+    {
+        _procesando = true;
+        var res = await WorkflowService.PreAprobarSolicitudAsync(solicitudId, AuthService.CurrentUser!.WindId, null);
+        _procesando = false;
+        MostrarToast(res.Exito ? res.Mensaje : string.Join(" ", res.Errores), !res.Exito);
+        await CargarTodoAsync();
+    }
+
+    private void AbrirModalRechazo(SolicitudDetalleDto item) => _solicitudARechazar = item;
+
+    private async Task ConfirmarRechazoAsync(string comentario)
+    {
+        if (_solicitudARechazar is null) return;
+        var res = await WorkflowService.RechazarSolicitudAsync(_solicitudARechazar.Solicitud.SolicitudId, AuthService.CurrentUser!.WindId, comentario);
+        _solicitudARechazar = null;
+        MostrarToast(res.Exito ? res.Mensaje : string.Join(" ", res.Errores), !res.Exito);
+        await CargarTodoAsync();
+    }
+
+    private async Task GuardarIncidenciaAsync((string WindId, TipoIncidencia Tipo, DateOnly Fecha, int Peso, string Observaciones) data)
+    {
+        var res = await WorkflowService.RegistrarIncidenciaAsync(
+            data.WindId, data.Tipo, data.Fecha, data.Peso, data.Observaciones, AuthService.CurrentUser!.WindId);
+        _mostrarModalIncidencia = false;
+        MostrarToast(res.Exito ? res.Mensaje : string.Join(" ", res.Errores), !res.Exito);
+        await CargarTodoAsync();
+    }
+
+    private void MostrarToast(string mensaje, bool esError)
+    {
+        _toastMensaje = mensaje;
+        _toastEsError = esError;
+    }
+
+    private static string EtiquetaEstatus(EstatusSolicitud estatus) => estatus switch
+    {
+        EstatusSolicitud.PendienteTL => "Pendiente TL",
+        EstatusSolicitud.PreAprobada => "Pre-Aprobada",
+        EstatusSolicitud.Aprobada => "Aprobada",
+        EstatusSolicitud.Rechazada => "Rechazada",
+        EstatusSolicitud.Expirada => "Expirada",
+        _ => estatus.ToString()
+    };
+
+    private static string ClaseBadgeEstatus(EstatusSolicitud estatus) => estatus switch
+    {
+        EstatusSolicitud.PendienteTL => "badge-amber",
+        EstatusSolicitud.PreAprobada => "badge-blue",
+        EstatusSolicitud.Aprobada => "badge-green",
+        EstatusSolicitud.Rechazada => "badge-red",
+        _ => "badge-gray"
+    };
+}

@@ -1,0 +1,87 @@
+@inject BrowserInteropService Browser
+
+@if (Correo is not null)
+{
+    <div class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="tress-modal-title">
+        <div class="modal-dialog">
+            <div class="modal-header">
+                <div>
+                    <h3 id="tress-modal-title" class="modal-title">Notificación Oficial para Tress</h3>
+                    <div class="text-muted text-sm">Vista previa lista para envío corporativo y descarga en formato .eml</div>
+                </div>
+                <button type="button" class="modal-close" aria-label="Cerrar" @onclick="OnCerrar">✕</button>
+            </div>
+
+            <div class="modal-body">
+                <div class="alert alert-success" style="margin-bottom: 0.9rem;">
+                    <strong>Aprobación registrada:</strong> Solicitud <code>@Correo.SolicitudId</code> marcada como <strong>Aprobada</strong> con sello de notificación <code>@Correo.FechaGeneracion.ToString("dd/MM/yyyy HH:mm:ss")</code>.
+                </div>
+
+                <div class="email-meta">
+                    <div class="email-meta-row">
+                        <span class="email-meta-label">De:</span>
+                        <span>@Correo.De</span>
+                    </div>
+                    <div class="email-meta-row">
+                        <span class="email-meta-label">Para:</span>
+                        <span><strong>@Correo.Para</strong></span>
+                    </div>
+                    <div class="email-meta-row">
+                        <span class="email-meta-label">CC:</span>
+                        <span>@Correo.ConCopia</span>
+                    </div>
+                    <div class="email-meta-row">
+                        <span class="email-meta-label">Asunto:</span>
+                        <span><strong>@Correo.Asunto</strong></span>
+                    </div>
+                </div>
+
+                <pre class="email-pre">@Correo.CuerpoTexto</pre>
+
+                @if (_copiado)
+                {
+                    <div class="alert alert-info" style="margin-top: 0.85rem; margin-bottom: 0;">
+                        ✓ Contenido del correo copiado al portapapeles.
+                    </div>
+                }
+            </div>
+
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline" @onclick="CopiarCorreoAsync">
+                    @(_copiado ? "✓ Copiado" : "Copiar correo")
+                </button>
+                <button type="button" class="btn btn-primary" @onclick="DescargarEmlAsync">
+                    Descargar archivo .eml
+                </button>
+                <button type="button" class="btn btn-success" @onclick="OnCerrar">
+                    Listo
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public CorreoNotificacionTress? Correo { get; set; }
+    [Parameter] public EventCallback OnCerrar { get; set; }
+
+    private bool _copiado;
+
+    protected override void OnParametersSet()
+    {
+        _copiado = false;
+    }
+
+    private async Task CopiarCorreoAsync()
+    {
+        if (Correo is null) return;
+        var textoCompleto = $"Para: {Correo.Para}\nCC: {Correo.ConCopia}\nAsunto: {Correo.Asunto}\n\n{Correo.CuerpoTexto}";
+        _copiado = await Browser.CopyToClipboardAsync(textoCompleto);
+    }
+
+    private async Task DescargarEmlAsync()
+    {
+        if (Correo is null) return;
+        await Browser.DownloadTextFileAsync(Correo.NombreArchivoEml, Correo.ContenidoEml, "message/rfc822;charset=utf-8");
+    }
+}

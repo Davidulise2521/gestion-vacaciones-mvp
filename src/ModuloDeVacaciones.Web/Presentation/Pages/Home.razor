@@ -1,0 +1,29 @@
+@page "/"
+@inject IAuthService AuthService
+@inject NavigationManager Navigation
+
+<div class="boot-card" style="margin: 4rem auto;">
+    <div class="boot-spinner" aria-hidden="true"></div>
+    <p class="boot-title">Redirigiendo a tu panel…</p>
+</div>
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        await AuthService.InitializeAsync();
+        if (!AuthService.IsAuthenticated || AuthService.CurrentUser is null)
+        {
+            Navigation.NavigateTo("login", replace: true);
+            return;
+        }
+
+        var destino = AuthService.CurrentUser.Rol switch
+        {
+            RolEmpleado.Supervisor => "supervisor",
+            RolEmpleado.TeamLeader => "team-leader",
+            _ => "empleado"
+        };
+
+        Navigation.NavigateTo(destino, replace: true);
+    }
+}

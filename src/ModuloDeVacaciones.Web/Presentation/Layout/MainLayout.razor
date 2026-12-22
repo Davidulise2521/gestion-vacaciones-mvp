@@ -1,0 +1,144 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject IAuthService AuthService
+@inject IVacationWorkflowService WorkflowService
+@inject NavigationManager Navigation
+
+<div class="app-shell">
+    @if (AuthService.IsAuthenticated && AuthService.CurrentUser is not null)
+    {
+        var user = AuthService.CurrentUser;
+        <header class="top-header">
+            <div class="header-inner">
+                <div class="brand-group">
+                    <div class="brand-icon" aria-hidden="true">
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="3" y="4" width="18" height="18" rx="3" />
+                            <line x1="16" y1="2" x2="16" y2="6" />
+                            <line x1="8" y1="2" x2="8" y2="6" />
+                            <line x1="3" y1="10" x2="21" y2="10" />
+                            <path d="M9 16l2 2 4-4" />
+                        </svg>
+                    </div>
+                    <div>
+                        <div class="brand-title">Gestión de Vacaciones</div>
+                        <div class="brand-subtitle">Normativa LFT México · Vacaciones Dignas</div>
+                    </div>
+                </div>
+
+                <nav class="nav-tabs" aria-label="Navegación principal">
+                    @if (user.Rol == RolEmpleado.Supervisor)
+                    {
+                        <NavLink class="nav-tab" href="supervisor" Match="NavLinkMatch.Prefix">Panel Supervisor</NavLink>
+                        <NavLink class="nav-tab" href="empleado" Match="NavLinkMatch.Prefix">Mis Vacaciones</NavLink>
+                    }
+                    else if (user.Rol == RolEmpleado.TeamLeader)
+                    {
+                        <NavLink class="nav-tab" href="team-leader" Match="NavLinkMatch.Prefix">Bandeja Team Leader</NavLink>
+                        <NavLink class="nav-tab" href="empleado" Match="NavLinkMatch.Prefix">Mis Vacaciones</NavLink>
+                    }
+                    else
+                    {
+                        <NavLink class="nav-tab" href="empleado" Match="NavLinkMatch.Prefix">Mis Vacaciones</NavLink>
+                    }
+                </nav>
+
+                <div class="header-actions">
+                    <div class="user-pill">
+                        <div class="user-avatar" aria-hidden="true">@ObtenerIniciales(user.NombreCompleto)</div>
+                        <div class="user-meta">
+                            <span class="user-name">@user.NombreCompleto</span>
+                            <span class="user-role">@user.WindId · @FormatearRol(user.Rol)</span>
+                        </div>
+                    </div>
+
+                    <button type="button" class="btn btn-ghost-light" @onclick="() => _mostrarConfirmacionReset = true">
+                        Restablecer datos demo
+                    </button>
+
+                    <button type="button" class="btn btn-ghost-light" @onclick="CerrarSesionAsync">
+                        Cerrar sesión
+                    </button>
+                </div>
+            </div>
+        </header>
+    }
+
+    <main class="main-container">
+        @Body
+    </main>
+
+    <footer class="app-footer">
+        Plataforma de Gestión de Vacaciones (MVP) · Ley Federal del Trabajo (Art. 76 Reforma Vacaciones Dignas) · Persistencia local de demostración
+    </footer>
+</div>
+
+@if (_mostrarConfirmacionReset)
+{
+    <div class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="reset-title">
+        <div class="modal-dialog" style="max-width: 460px;">
+            <div class="modal-header">
+                <h3 id="reset-title" class="modal-title">Restablecer datos de demostración</h3>
+                <button type="button" class="modal-close" aria-label="Cerrar" @onclick="() => _mostrarConfirmacionReset = false">✕</button>
+            </div>
+            <div class="modal-body">
+                <p style="margin-top: 0;">Esta acción restaurará todas las solicitudes, incidencias y bitácora a su estado inicial de demostración en <code>LocalStorage</code>.</p>
+                <p class="text-muted text-sm" style="margin-bottom: 0;">Tu sesión actual permanecerá activa para continuar probando de inmediato.</p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline" @onclick="() => _mostrarConfirmacionReset = false">Cancelar</button>
+                <button type="button" class="btn btn-primary" disabled="@_reseteando" @onclick="ConfirmarResetAsync">
+                    @(_reseteando ? "Restableciendo..." : "Sí, restablecer ahora")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private bool _mostrarConfirmacionReset;
+    private bool _reseteando;
+
+    protected override async Task OnInitializedAsync()
+    {
+        AuthService.OnAuthStateChanged += HandleAuthStateChanged;
+        await AuthService.InitializeAsync();
+    }
+
+    private void HandleAuthStateChanged() => InvokeAsync(StateHasChanged);
+
+    private async Task CerrarSesionAsync()
+    {
+        await AuthService.LogoutAsync();
+        Navigation.NavigateTo("login", replace: true);
+    }
+
+    private async Task ConfirmarResetAsync()
+    {
+        _reseteando = true;
+        await WorkflowService.RestablecerDatosDemoAsync();
+        _reseteando = false;
+        _mostrarConfirmacionReset = false;
+        Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
+    }
+
+    private static string ObtenerIniciales(string nombre)
+    {
+        var partes = nombre.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (partes.Length == 0) return "US";
+        if (partes.Length == 1) return partes[0][..Math.Min(2, partes[0].Length)].ToUpperInvariant();
+        return $"{partes[0][0]}{partes[1][0]}".ToUpperInvariant();
+    }
+
+    private static string FormatearRol(RolEmpleado rol) => rol switch
+    {
+        RolEmpleado.TeamLeader => "Team Leader",
+        RolEmpleado.Supervisor => "Supervisor",
+        _ => "Empleado"
+    };
+
+    public void Dispose()
+    {
+        AuthService.OnAuthStateChanged -= HandleAuthStateChanged;
+    }
+}

@@ -1,0 +1,114 @@
+<div class="card">
+    <div class="card-header">
+        <div>
+            <h2 class="card-title">@Titulo</h2>
+            <p class="card-desc">Visualización de cobertura y ausencias por área (@Inicio.ToString("dd/MM/yyyy") al @Inicio.AddDays(DiasVentana - 1).ToString("dd/MM/yyyy")).</p>
+        </div>
+        <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+            <button type="button" class="btn btn-outline btn-sm" @onclick="() => OnDesplazar.InvokeAsync(-7)">← -1 sem</button>
+            <button type="button" class="btn btn-outline btn-sm" @onclick="() => OnDesplazar.InvokeAsync(0)">Hoy</button>
+            <button type="button" class="btn btn-outline btn-sm" @onclick="() => OnDesplazar.InvokeAsync(7)">+1 sem →</button>
+            <button type="button" class="btn btn-outline btn-sm" @onclick="() => OnCambiarVentana.InvokeAsync(DiasVentana == 14 ? 28 : 14)">
+                @(DiasVentana == 14 ? "Ver 28 días" : "Ver 14 días")
+            </button>
+        </div>
+    </div>
+
+    @if (Filas.Count == 0)
+    {
+        <div class="empty-state">No hay áreas configuradas para visualizar en el mapa de calor.</div>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table class="heatmap-table">
+                <thead>
+                    <tr>
+                        <th class="area-col">Área (Activos)</th>
+                        @for (int i = 0; i < DiasVentana; i++)
+                        {
+                            var f = Inicio.AddDays(i);
+                            <th>
+                                <div>@AbreviaturaDia(f.DayOfWeek)</div>
+                                <div>@f.Day/@f.Month</div>
+                            </th>
+                        }
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var fila in Filas)
+                    {
+                        <tr>
+                            <td class="area-col">
+                                @fila.Area.Nombre
+                                <span class="text-muted" style="font-weight: 500;">(@fila.TotalActivos)</span>
+                            </td>
+                            @foreach (var celda in fila.Dias)
+                            {
+                                var esFinSemana = celda.Fecha.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
+                                var clase = celda.ConfirmadosCount >= celda.CapacidadMaxima
+                                    ? "hm-full"
+                                    : celda.PendientesCount > 0
+                                        ? "hm-pending"
+                                        : "hm-free";
+                                var texto = celda.ConfirmadosCount > 0
+                                    ? $"{celda.ConfirmadosCount}/{celda.CapacidadMaxima}"
+                                    : celda.PendientesCount > 0
+                                        ? $"P:{celda.PendientesCount}"
+                                        : "0";
+
+                                <td class="hm-cell @clase @(esFinSemana ? "hm-weekend" : "")" title="@ConstruirTooltip(fila.Area.Nombre, celda)">
+                                    @texto
+                                </td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        <div class="cal-legend">
+            <span class="legend-item"><span class="legend-swatch swatch-green"></span> 0 ausentes (cobertura completa)</span>
+            <span class="legend-item"><span class="legend-swatch" style="background: #fffbeb; border-color: #d97706;"></span> P:N = Solicitud(es) Pendiente TL</span>
+            <span class="legend-item"><span class="legend-swatch swatch-red"></span> 1/1 = Cupo ocupado (Pre-Aprobada / Aprobada)</span>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public string Titulo { get; set; } = "Mapa de Calor / Timeline Operativo";
+    [Parameter, EditorRequired] public DateOnly Inicio { get; set; }
+    [Parameter] public int DiasVentana { get; set; } = 14;
+    [Parameter, EditorRequired] public IReadOnlyList<HeatmapFilaAreaDto> Filas { get; set; } = Array.Empty<HeatmapFilaAreaDto>();
+    [Parameter] public EventCallback<int> OnDesplazar { get; set; }
+    [Parameter] public EventCallback<int> OnCambiarVentana { get; set; }
+
+    private static string AbreviaturaDia(DayOfWeek d) => d switch
+    {
+        DayOfWeek.Monday => "L",
+        DayOfWeek.Tuesday => "M",
+        DayOfWeek.Wednesday => "X",
+        DayOfWeek.Thursday => "J",
+        DayOfWeek.Friday => "V",
+        DayOfWeek.Saturday => "S",
+        _ => "D"
+    };
+
+    private static string ConstruirTooltip(string area, HeatmapCeldaDto c)
+    {
+        var partes = new List<string> { $"{area} · {c.Fecha:dd/MM/yyyy}" };
+        if (c.NombresConfirmados.Count > 0)
+        {
+            partes.Add($"Confirmado/Pre-aprobado: {string.Join(", ", c.NombresConfirmados)}");
+        }
+        if (c.NombresPendientes.Count > 0)
+        {
+            partes.Add($"Pendiente TL: {string.Join(", ", c.NombresPendientes)}");
+        }
+        if (c.NombresConfirmados.Count == 0 && c.NombresPendientes.Count == 0)
+        {
+            partes.Add("Sin ausencias registradas");
+        }
+        return string.Join(" | ", partes);
+    }
+}

@@ -1,0 +1,387 @@
+@page "/empleado"
+@inject IAuthService AuthService
+@inject IVacationWorkflowService WorkflowService
+@inject IClockService Clock
+@inject NavigationManager Navigation
+
+<PageTitle>Mis Vacaciones · Gestión de Vacaciones</PageTitle>
+
+@if (_cargando)
+{
+    <div class="card" style="text-align: center; padding: 3rem;">Cargando tu información de vacaciones…</div>
+}
+else if (_resumen is not null)
+{
+    <div class="page-header">
+        <div>
+            <h1 class="page-title">Mis Vacaciones</h1>
+            <p class="page-subtitle">
+                @_resumen.Empleado.NombreCompleto · <span class="font-mono">@_resumen.Empleado.WindId</span> · Área: <strong>@_resumen.Area.Nombre</strong>
+                @if (!string.IsNullOrWhiteSpace(_resumen.TeamLeaderNombre))
+                {
+                    <span> · Team Leader: @_resumen.TeamLeaderNombre</span>
+                }
+            </p>
+        </div>
+        <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+            @if (_resumen.Empleado.EsReingreso)
+            {
+                <span class="badge badge-amber" title="Antigüedad reiniciada a partir de fecha de reingreso efectivo">
+                    Reingreso · Antigüedad efectiva desde @_resumen.Empleado.FechaIngresoEfectiva.ToString("dd/MM/yyyy")
+                </span>
+            }
+            <span class="badge badge-blue">LFT Art. 76 · @_resumen.AniosAntiguedad año(s)</span>
+        </div>
+    </div>
+
+    <!-- KPIs Superiores -->
+    <section class="kpi-grid" aria-label="Indicadores de vacaciones">
+        <article class="kpi-card tone-green">
+            <span class="kpi-label">Días disponibles (LFT)</span>
+            <span class="kpi-value">@_resumen.DiasDisponibles</span>
+            <span class="kpi-helper">
+                De @_resumen.DiasPorLeyLft días por ley · Saldo libre para solicitar: <strong>@_resumen.SaldoParaNuevasSolicitudes</strong>
+            </span>
+        </article>
+
+        <article class="kpi-card">
+            <span class="kpi-label">Días tomados / aprobados</span>
+            <span class="kpi-value">@_resumen.DiasAprobadosOTomados</span>
+            <span class="kpi-helper">
+                @_resumen.DiasEnTramite día(s) en trámite de aprobación
+            </span>
+        </article>
+
+        <article class="kpi-card tone-indigo">
+            <span class="kpi-label">Próximo aniversario</span>
+            <span class="kpi-value" style="font-size: 1.4rem;">@_resumen.ProximoAniversario.ToString("dd/MM/yyyy")</span>
+            <span class="kpi-helper">
+                Siguiente nivel LFT: @LftVacationCalculator.CalcularDiasPorLey(_resumen.AniosAntiguedad + 1) días por año
+            </span>
+        </article>
+
+        <article class="kpi-card tone-amber">
+            <span class="kpi-label">Vigencia nueva solicitud</span>
+            <span class="kpi-value" style="font-size: 1.4rem;">@_resumen.FechaLimiteVigenciaNuevaSolicitud.ToString("dd/MM/yyyy")</span>
+            <span class="kpi-helper">
+                Ventana válida: @_resumen.FechaMinimaAnticipacion.ToString("dd/MM") al @_resumen.FechaLimiteVigenciaNuevaSolicitud.ToString("dd/MM")
+            </span>
+        </article>
+    </section>
+
+    @if (!string.IsNullOrWhiteSpace(_resumen.PrioridadIncidencias.AdvertenciaOperativa))
+    {
+        <div class="alert alert-warning" role="status">
+            <strong>Aviso informativo de priorización (no bloqueante):</strong> @_resumen.PrioridadIncidencias.AdvertenciaOperativa
+        </div>
+    }
+
+    <!-- Calendario + Formulario de solicitud -->
+    <section class="grid-2">
+        <AreaCalendar AreaNombre="@_resumen.Area.Nombre"
+                      Anio="_calAnio"
+                      Mes="_calMes"
+                      Dias="_diasCalendario"
+                      SeleccionInicio="_fechaInicio"
+                      SeleccionFin="_fechaFin"
+                      OnDiaSeleccionado="SeleccionarDiaDesdeCalendarioAsync"
+                      OnCambiarMes="CambiarMesCalendarioAsync" />
+
+        <div class="card">
+            <div class="card-header">
+                <div>
+                    <h2 class="card-title">Nueva Solicitud de Vacaciones</h2>
+                    <p class="card-desc">Bloque continuo de máximo 1 semana (hasta 7 días naturales) con validación en tiempo real.</p>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label class="form-label">Duración sugerida del bloque</label>
+                <div class="chip-group">
+                    <button type="button" class="chip @(_bloquePreset == 5 ? "active" : "")" @onclick="() => AplicarPresetDuracionAsync(5)">
+                        5 días (Semana hábil)
+                    </button>
+                    <button type="button" class="chip @(_bloquePreset == 7 ? "active" : "")" @onclick="() => AplicarPresetDuracionAsync(7)">
+                        7 días (Semana completa)
+                    </button>
+                    <button type="button" class="chip @(_bloquePreset == 0 ? "active" : "")" @onclick="() => _bloquePreset = 0">
+                        Personalizado (1–7 días)
+                    </button>
+                </div>
+            </div>
+
+            <div class="form-row">
+                <div class="form-group">
+                    <label class="form-label" for="sol-inicio">Fecha de inicio</label>
+                    <input id="sol-inicio"
+                           type="date"
+                           class="form-control"
+                           value="@_fechaInicio.ToString("yyyy-MM-dd")"
+                           min="@_resumen.FechaMinimaAnticipacion.ToString("yyyy-MM-dd")"
+                           max="@_resumen.FechaLimiteVigenciaNuevaSolicitud.ToString("yyyy-MM-dd")"
+                           @onchange="OnInicioChangedAsync" />
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="sol-fin">Fecha de fin</label>
+                    <input id="sol-fin"
+                           type="date"
+                           class="form-control"
+                           value="@_fechaFin.ToString("yyyy-MM-dd")"
+                           min="@_fechaInicio.ToString("yyyy-MM-dd")"
+                           max="@_resumen.FechaLimiteVigenciaNuevaSolicitud.ToString("yyyy-MM-dd")"
+                           @onchange="OnFinChangedAsync" />
+                </div>
+            </div>
+
+            <!-- Validación en tiempo real -->
+            @if (_validacionActual is not null)
+            {
+                if (_validacionActual.EsValido)
+                {
+                    <div class="alert alert-success">
+                        <strong>✓ Solicitud válida conforme a LFT y capacidad del área</strong>
+                        <div class="text-sm" style="margin-top: 0.3rem;">
+                            Días solicitados: <strong>@_validacionActual.DiasCalculados día(s)</strong> ·
+                            Vigencia límite: <strong>@_validacionActual.FechaLimiteUso.ToString("dd/MM/yyyy")</strong> ·
+                            Puntaje prioridad: <strong>@_validacionActual.PuntajePrioridad/100</strong>
+                        </div>
+                    </div>
+                }
+                else
+                {
+                    <div class="alert alert-error">
+                        <strong>Revisa las siguientes reglas antes de enviar:</strong>
+                        <ul>
+                            @foreach (var err in _validacionActual.Errores)
+                            {
+                                <li>@err</li>
+                            }
+                        </ul>
+                    </div>
+                }
+            }
+
+            <div class="form-group">
+                <label class="form-label" for="sol-comentarios">Comentarios (opcional)</label>
+                <textarea id="sol-comentarios"
+                          class="form-control"
+                          rows="3"
+                          @bind="_comentarios"
+                          placeholder="Agrega contexto o nota para tu Team Leader..."></textarea>
+            </div>
+
+            <button type="button"
+                    class="btn btn-primary btn-block"
+                    disabled="@(_enviando || _validacionActual is null || !_validacionActual.EsValido)"
+                    @onclick="EnviarSolicitudAsync">
+                @(_enviando ? "Enviando solicitud..." : "Enviar solicitud de vacaciones")
+            </button>
+        </div>
+    </section>
+
+    <!-- Rastreador de Solicitudes -->
+    <section class="card">
+        <div class="card-header">
+            <div>
+                <h2 class="card-title">Rastreador de Mis Solicitudes</h2>
+                <p class="card-desc">Seguimiento en tiempo real desde el registro hasta la notificación oficial a Tress.</p>
+            </div>
+            <span class="badge badge-gray">@_misSolicitudes.Count registro(s)</span>
+        </div>
+
+        @if (_misSolicitudes.Count == 0)
+        {
+            <div class="empty-state">Aún no has registrado solicitudes de vacaciones en el ciclo actual.</div>
+        }
+        else
+        {
+            <div class="stack">
+                @foreach (var item in _misSolicitudes)
+                {
+                    <article class="request-item">
+                        <div class="request-top">
+                            <div>
+                                <strong class="font-mono">@item.Solicitud.SolicitudId</strong>
+                                <span style="margin-left: 0.5rem;">
+                                    Del <strong>@item.Solicitud.FechaInicio.ToString("dd/MM/yyyy")</strong> al
+                                    <strong>@item.Solicitud.FechaFin.ToString("dd/MM/yyyy")</strong>
+                                    (@item.Solicitud.DiasSolicitados días)
+                                </span>
+                            </div>
+                            <span class="badge @ClaseBadgeEstatus(item.Solicitud.Estatus)">
+                                @EtiquetaEstatus(item.Solicitud.Estatus)
+                            </span>
+                        </div>
+
+                        <div class="request-meta-grid">
+                            <span>Solicitada: @item.Solicitud.FechaSolicitud.ToString("dd/MM/yyyy")</span>
+                            <span>Vigencia límite: @item.Solicitud.FechaLimiteUso.ToString("dd/MM/yyyy")</span>
+                            @if (!string.IsNullOrWhiteSpace(item.Solicitud.Comentarios))
+                            {
+                                <span>Nota: "@item.Solicitud.Comentarios"</span>
+                            }
+                        </div>
+
+                        <RequestStepper Solicitud="item.Solicitud" />
+                    </article>
+                }
+            </div>
+        }
+    </section>
+}
+
+@if (!string.IsNullOrWhiteSpace(_toastMensaje))
+{
+    <div class="toast-banner @(_toastEsError ? "toast-error" : "")" role="status">
+        <span>@_toastMensaje</span>
+        <button type="button" class="toast-close" aria-label="Cerrar" @onclick="() => _toastMensaje = null">✕</button>
+    </div>
+}
+
+@code {
+    private bool _cargando = true;
+    private bool _enviando;
+    private ResumenEmpleadoDto? _resumen;
+    private IReadOnlyList<CalendarioDiaDto> _diasCalendario = Array.Empty<CalendarioDiaDto>();
+    private IReadOnlyList<SolicitudDetalleDto> _misSolicitudes = Array.Empty<SolicitudDetalleDto>();
+    private RuleValidationResult? _validacionActual;
+
+    private int _calAnio;
+    private int _calMes;
+    private int _bloquePreset = 5;
+    private DateOnly _fechaInicio;
+    private DateOnly _fechaFin;
+    private string _comentarios = string.Empty;
+
+    private string? _toastMensaje;
+    private bool _toastEsError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await AuthService.InitializeAsync();
+        if (!AuthService.IsAuthenticated || AuthService.CurrentUser is null)
+        {
+            Navigation.NavigateTo("login", replace: true);
+            return;
+        }
+
+        var fechaSugerida = Clock.Today.AddDays(VacationRulesEngine.DiasAnticipacionMinima);
+        _calAnio = fechaSugerida.Year;
+        _calMes = fechaSugerida.Month;
+        _fechaInicio = fechaSugerida;
+        _fechaFin = fechaSugerida.AddDays(4);
+
+        await CargarDatosAsync();
+    }
+
+    private async Task CargarDatosAsync()
+    {
+        _cargando = true;
+        var windId = AuthService.CurrentUser!.WindId;
+        _resumen = await WorkflowService.ObtenerResumenEmpleadoAsync(windId);
+        _diasCalendario = await WorkflowService.ObtenerCalendarioAreaEmpleadoAsync(windId, _calAnio, _calMes);
+        _misSolicitudes = await WorkflowService.ObtenerSolicitudesDeEmpleadoAsync(windId);
+        _validacionActual = await WorkflowService.ValidarSolicitudEnTiempoRealAsync(windId, _fechaInicio, _fechaFin);
+        _cargando = false;
+    }
+
+    private async Task CambiarMesCalendarioAsync((int Anio, int Mes) destino)
+    {
+        _calAnio = destino.Anio;
+        _calMes = destino.Mes;
+        _diasCalendario = await WorkflowService.ObtenerCalendarioAreaEmpleadoAsync(AuthService.CurrentUser!.WindId, _calAnio, _calMes);
+    }
+
+    private async Task SeleccionarDiaDesdeCalendarioAsync(DateOnly fecha)
+    {
+        _fechaInicio = fecha;
+        var duracion = _bloquePreset > 0 ? _bloquePreset : 5;
+        var finPropuesto = fecha.AddDays(duracion - 1);
+        if (_resumen is not null && finPropuesto > _resumen.FechaLimiteVigenciaNuevaSolicitud)
+        {
+            finPropuesto = _resumen.FechaLimiteVigenciaNuevaSolicitud;
+        }
+        _fechaFin = finPropuesto;
+        await RevalidarAsync();
+    }
+
+    private async Task AplicarPresetDuracionAsync(int dias)
+    {
+        _bloquePreset = dias;
+        _fechaFin = _fechaInicio.AddDays(dias - 1);
+        await RevalidarAsync();
+    }
+
+    private async Task OnInicioChangedAsync(ChangeEventArgs e)
+    {
+        if (DateOnly.TryParse(e.Value?.ToString(), out var nuevaFecha))
+        {
+            _fechaInicio = nuevaFecha;
+            if (_bloquePreset > 0)
+            {
+                _fechaFin = _fechaInicio.AddDays(_bloquePreset - 1);
+            }
+            else if (_fechaFin < _fechaInicio)
+            {
+                _fechaFin = _fechaInicio;
+            }
+            await RevalidarAsync();
+        }
+    }
+
+    private async Task OnFinChangedAsync(ChangeEventArgs e)
+    {
+        if (DateOnly.TryParse(e.Value?.ToString(), out var nuevaFecha))
+        {
+            _bloquePreset = 0;
+            _fechaFin = nuevaFecha;
+            await RevalidarAsync();
+        }
+    }
+
+    private async Task RevalidarAsync()
+    {
+        _validacionActual = await WorkflowService.ValidarSolicitudEnTiempoRealAsync(
+            AuthService.CurrentUser!.WindId, _fechaInicio, _fechaFin);
+    }
+
+    private async Task EnviarSolicitudAsync()
+    {
+        _enviando = true;
+        var res = await WorkflowService.CrearSolicitudAsync(
+            AuthService.CurrentUser!.WindId, _fechaInicio, _fechaFin, _comentarios);
+        _enviando = false;
+
+        _toastEsError = !res.Exito;
+        _toastMensaje = res.Exito ? res.Mensaje : string.Join(" ", res.Errores);
+
+        if (res.Exito)
+        {
+            _comentarios = string.Empty;
+            await CargarDatosAsync();
+        }
+        else
+        {
+            await RevalidarAsync();
+        }
+    }
+
+    private static string EtiquetaEstatus(EstatusSolicitud estatus) => estatus switch
+    {
+        EstatusSolicitud.PendienteTL => "En revisión TL",
+        EstatusSolicitud.PreAprobada => "Pre-Aprobada (En Supervisor)",
+        EstatusSolicitud.Aprobada => "Aprobada y Notificada",
+        EstatusSolicitud.Rechazada => "Rechazada",
+        EstatusSolicitud.Expirada => "Expirada",
+        _ => estatus.ToString()
+    };
+
+    private static string ClaseBadgeEstatus(EstatusSolicitud estatus) => estatus switch
+    {
+        EstatusSolicitud.PendienteTL => "badge-amber",
+        EstatusSolicitud.PreAprobada => "badge-blue",
+        EstatusSolicitud.Aprobada => "badge-green",
+        EstatusSolicitud.Rechazada => "badge-red",
+        _ => "badge-gray"
+    };
+}

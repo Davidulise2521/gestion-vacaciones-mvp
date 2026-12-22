@@ -1,0 +1,393 @@
+@page "/supervisor"
+@inject IAuthService AuthService
+@inject IVacationWorkflowService WorkflowService
+@inject BrowserInteropService Browser
+@inject IClockService Clock
+@inject NavigationManager Navigation
+
+<PageTitle>Panel Supervisor · Gestión de Vacaciones</PageTitle>
+
+@if (_cargando)
+{
+    <div class="card" style="text-align: center; padding: 3rem;">Cargando tablero global de supervisión…</div>
+}
+else
+{
+    var totalActivos = _capacidadAreas.Sum(a => a.TotalActivos);
+    var ausentesHoy = _capacidadAreas.Sum(a => a.AusentesHoy);
+    var coberturaGlobal = totalActivos > 0 ? Math.Round(((totalActivos - ausentesHoy) * 100.0) / totalActivos, 1) : 100.0;
+
+    <div class="page-header">
+        <div>
+            <h1 class="page-title">Panel Ejecutivo · Supervisor General</h1>
+            <p class="page-subtitle">
+                Capacidad operativa global por área, aprobación definitiva y notificación oficial a <strong>TressAdmin@conduent.com</strong>.
+            </p>
+        </div>
+        <button type="button" class="btn btn-primary" @onclick="ExportarCsvAsync">
+            ↓ Exportar reporte de aprobadas (CSV)
+        </button>
+    </div>
+
+    <!-- KPIs Globales -->
+    <section class="kpi-grid">
+        <article class="kpi-card tone-green">
+            <span class="kpi-label">Cobertura operativa hoy</span>
+            <span class="kpi-value">@coberturaGlobal%</span>
+            <span class="kpi-helper">@(totalActivos - ausentesHoy) presentes de @totalActivos activos</span>
+        </article>
+        <article class="kpi-card">
+            <span class="kpi-label">En vacaciones hoy</span>
+            <span class="kpi-value">@ausentesHoy</span>
+            <span class="kpi-helper">@_capacidadAreas.Count(a => a.CupoOcupadoHoy) área(s) con cupo ocupado hoy</span>
+        </article>
+        <article class="kpi-card tone-amber">
+            <span class="kpi-label">Cola de aprobación final</span>
+            <span class="kpi-value">@_colaSupervisor.Count</span>
+            <span class="kpi-helper">Solicitudes en estatus Pre-Aprobada</span>
+        </article>
+        <article class="kpi-card tone-indigo">
+            <span class="kpi-label">Aprobadas y notificadas</span>
+            <span class="kpi-value">@_aprobadas.Count</span>
+            <span class="kpi-helper">Listas para exportación CSV y auditoría</span>
+        </article>
+    </section>
+
+    <!-- Tablero de Capacidad Operativa Global -->
+    <section class="card section-gap">
+        <div class="card-header">
+            <div>
+                <h2 class="card-title">Tablero de Capacidad Operativa Global</h2>
+                <p class="card-desc">Distribución de personal activo vs. vacaciones por cada área operativa (máximo 1 ausente simultáneo por defecto).</p>
+            </div>
+            <span class="badge badge-blue">@_capacidadAreas.Count áreas operativas</span>
+        </div>
+
+        <div class="capacity-grid">
+            @foreach (var cap in _capacidadAreas)
+            {
+                var fillClass = cap.PorcentajeCoberturaHoy < 75
+                    ? "danger"
+                    : cap.CupoOcupadoHoy ? "warn" : "";
+
+                <article class="capacity-card">
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;">
+                        <strong>@cap.Area.Nombre</strong>
+                        <span class="badge @(cap.CupoOcupadoHoy ? "badge-red" : "badge-green")">
+                            @(cap.CupoOcupadoHoy ? "Cupo hoy ocupado" : "Cobertura normal")
+                        </span>
+                    </div>
+
+                    <div class="progress-track" role="progressbar" aria-valuenow="@cap.PorcentajeCoberturaHoy" aria-valuemin="0" aria-valuemax="100">
+                        <div class="progress-fill @fillClass" style="width: @($"{cap.PorcentajeCoberturaHoy:0.#}%")"></div>
+                    </div>
+
+                    <div style="display: flex; justify-content: space-between; font-size: 0.8rem; color: var(--text-secondary);">
+                        <span>Activos: <strong>@(cap.TotalActivos - cap.AusentesHoy)/@cap.TotalActivos</strong> (@cap.PorcentajeCoberturaHoy%)</span>
+                        <span>Ausentes hoy: <strong>@cap.AusentesHoy/@cap.Area.MaxAusentesSimultaneos</strong></span>
+                    </div>
+
+                    <div style="display: flex; gap: 0.45rem; flex-wrap: wrap; margin-top: 0.65rem;">
+                        <span class="badge badge-gray">Próx. 30d: @cap.AusentesProximos30Dias</span>
+                        @if (cap.SolicitudesPreAprobadas > 0)
+                        {
+                            <span class="badge badge-blue">Pre-Aprob: @cap.SolicitudesPreAprobadas</span>
+                        }
+                        @if (cap.SolicitudesPendientesTl > 0)
+                        {
+                            <span class="badge badge-amber">Pend. TL: @cap.SolicitudesPendientesTl</span>
+                        }
+                    </div>
+                </article>
+            }
+        </div>
+    </section>
+
+    <!-- Cola de Aprobación Final -->
+    <section class="card section-gap">
+        <div class="card-header">
+            <div>
+                <h2 class="card-title">Cola de Aprobación Final (Pre-Aprobadas por Team Leader)</h2>
+                <p class="card-desc">Al aprobar se revalidan todas las reglas LFT y se genera el correo oficial para <code>TressAdmin@conduent.com</code>.</p>
+            </div>
+            <span class="badge badge-blue">@_colaSupervisor.Count pendiente(s)</span>
+        </div>
+
+        @if (_colaSupervisor.Count == 0)
+        {
+            <div class="empty-state">No hay solicitudes Pre-Aprobadas esperando autorización definitiva en este momento.</div>
+        }
+        else
+        {
+            <div class="stack">
+                @foreach (var item in _colaSupervisor)
+                {
+                    var notaTl = item.Bitacora.LastOrDefault(b => b.Accion == "PreAprobada");
+                    var claseSemaforo = item.Prioridad.Semaforo switch
+                    {
+                        NivelSemaforoIncidencias.Verde => "badge-green",
+                        NivelSemaforoIncidencias.Ambar => "badge-amber",
+                        _ => "badge-red"
+                    };
+
+                    <article class="request-item">
+                        <div class="request-top">
+                            <div>
+                                <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                                    <strong>@item.Empleado.NombreCompleto</strong>
+                                    <span class="badge badge-gray font-mono">@item.Empleado.WindId</span>
+                                    <span class="badge badge-blue">@item.Area.Nombre</span>
+                                </div>
+                                <div class="text-sm text-muted" style="margin-top: 0.25rem;">
+                                    Folio <span class="font-mono">@item.Solicitud.SolicitudId</span> ·
+                                    @item.Empleado.Correo
+                                </div>
+                            </div>
+
+                            <span class="badge @claseSemaforo">
+                                Prioridad @item.Prioridad.PuntajePrioridad/100 (@item.Prioridad.TotalIncidencias90Dias inc.)
+                            </span>
+                        </div>
+
+                        <div class="request-meta-grid">
+                            <span><strong>Fechas:</strong> @item.Solicitud.FechaInicio.ToString("dd/MM/yyyy") al @item.Solicitud.FechaFin.ToString("dd/MM/yyyy") (@item.Solicitud.DiasSolicitados días)</span>
+                            <span><strong>Vigencia límite:</strong> @item.Solicitud.FechaLimiteUso.ToString("dd/MM/yyyy")</span>
+                            @if (notaTl is not null)
+                            {
+                                <span><strong>Validación TL (@notaTl.ActorWindId):</strong> "@notaTl.Comentario"</span>
+                            }
+                        </div>
+
+                        <div class="request-actions">
+                            <button type="button"
+                                    class="btn btn-success btn-sm"
+                                    disabled="@_procesando"
+                                    @onclick="() => AprobarYNotificarAsync(item.Solicitud.SolicitudId)">
+                                ✓ Aprobar y Notificar a Tress
+                            </button>
+                            <button type="button"
+                                    class="btn btn-outline-danger btn-sm"
+                                    disabled="@_procesando"
+                                    @onclick="() => _solicitudARechazar = item">
+                                Rechazar con motivo
+                            </button>
+                        </div>
+                    </article>
+                }
+            </div>
+        }
+    </section>
+
+    <!-- Mapa de Calor Global -->
+    <section class="section-gap">
+        <HeatmapTimeline Titulo="Mapa de Calor Operativo Global (Todas las Áreas)"
+                         Inicio="_heatmapInicio"
+                         DiasVentana="_heatmapDias"
+                         Filas="_heatmapFilas"
+                         OnDesplazar="DesplazarHeatmapAsync"
+                         OnCambiarVentana="CambiarVentanaHeatmapAsync" />
+    </section>
+
+    <!-- Aprobadas + Bitácora -->
+    <section class="card section-gap">
+        <div class="card-header">
+            <div>
+                <h2 class="card-title">Vacaciones Aprobadas y Notificadas a Tress</h2>
+                <p class="card-desc">Puedes abrir nuevamente la vista previa o descargar el archivo <code>.eml</code> de cualquier aprobación.</p>
+            </div>
+        </div>
+
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Folio</th>
+                        <th>Colaborador</th>
+                        <th>Área</th>
+                        <th>Periodo</th>
+                        <th>Días</th>
+                        <th>Notificado a Tress</th>
+                        <th>Correo</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var item in _aprobadas)
+                    {
+                        <tr>
+                            <td class="font-mono">@item.Solicitud.SolicitudId</td>
+                            <td>
+                                <strong>@item.Empleado.NombreCompleto</strong>
+                                <div class="text-muted text-sm font-mono">@item.Empleado.WindId</div>
+                            </td>
+                            <td>@item.Area.Nombre</td>
+                            <td class="font-mono">@item.Solicitud.FechaInicio.ToString("dd/MM/yyyy") – @item.Solicitud.FechaFin.ToString("dd/MM/yyyy")</td>
+                            <td class="font-mono">@item.Solicitud.DiasSolicitados</td>
+                            <td class="font-mono">@(item.Solicitud.NotificadoTressAt?.ToString("dd/MM/yyyy HH:mm") ?? "Pendiente")</td>
+                            <td>
+                                <button type="button" class="btn btn-outline btn-sm" @onclick="() => VerCorreoTressAsync(item.Solicitud.SolicitudId)">
+                                    Ver correo .eml
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="card">
+        <div class="card-header">
+            <div>
+                <h2 class="card-title">Bitácora de Auditoría de Aprobaciones</h2>
+                <p class="card-desc">Últimos movimientos registrados en la plataforma.</p>
+            </div>
+        </div>
+
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Fecha y hora</th>
+                        <th>Folio</th>
+                        <th>Actor</th>
+                        <th>Acción</th>
+                        <th>Comentario</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var log in _bitacora.Take(12))
+                    {
+                        <tr>
+                            <td class="font-mono">@log.FechaHora.ToString("dd/MM/yyyy HH:mm")</td>
+                            <td class="font-mono">@log.SolicitudId</td>
+                            <td class="font-mono">@log.ActorWindId</td>
+                            <td><span class="badge badge-gray">@log.Accion</span></td>
+                            <td>@log.Comentario</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+}
+
+<TressEmailModal Correo="_correoPreview" OnCerrar="() => _correoPreview = null" />
+
+<DecisionModal Visible="_solicitudARechazar is not null"
+               Solicitud="_solicitudARechazar"
+               OnCancelar="() => _solicitudARechazar = null"
+               OnConfirmar="ConfirmarRechazoAsync" />
+
+@if (!string.IsNullOrWhiteSpace(_toastMensaje))
+{
+    <div class="toast-banner @(_toastEsError ? "toast-error" : "")" role="status">
+        <span>@_toastMensaje</span>
+        <button type="button" class="toast-close" aria-label="Cerrar" @onclick="() => _toastMensaje = null">✕</button>
+    </div>
+}
+
+@code {
+    private bool _cargando = true;
+    private bool _procesando;
+
+    private IReadOnlyList<CapacidadAreaDto> _capacidadAreas = Array.Empty<CapacidadAreaDto>();
+    private IReadOnlyList<SolicitudDetalleDto> _colaSupervisor = Array.Empty<SolicitudDetalleDto>();
+    private IReadOnlyList<SolicitudDetalleDto> _aprobadas = Array.Empty<SolicitudDetalleDto>();
+    private IReadOnlyList<BitacoraAprobaciones> _bitacora = Array.Empty<BitacoraAprobaciones>();
+    private IReadOnlyList<HeatmapFilaAreaDto> _heatmapFilas = Array.Empty<HeatmapFilaAreaDto>();
+
+    private DateOnly _heatmapInicio;
+    private int _heatmapDias = 21;
+
+    private CorreoNotificacionTress? _correoPreview;
+    private SolicitudDetalleDto? _solicitudARechazar;
+    private string? _toastMensaje;
+    private bool _toastEsError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await AuthService.InitializeAsync();
+        if (!AuthService.IsAuthenticated || AuthService.CurrentUser is null)
+        {
+            Navigation.NavigateTo("login", replace: true);
+            return;
+        }
+
+        if (AuthService.CurrentUser.Rol != RolEmpleado.Supervisor)
+        {
+            var destino = AuthService.CurrentUser.Rol == RolEmpleado.TeamLeader ? "team-leader" : "empleado";
+            Navigation.NavigateTo(destino, replace: true);
+            return;
+        }
+
+        _heatmapInicio = Clock.Today;
+        await CargarTodoAsync();
+    }
+
+    private async Task CargarTodoAsync()
+    {
+        _cargando = true;
+        _capacidadAreas = await WorkflowService.ObtenerCapacidadGlobalAreasAsync();
+        _colaSupervisor = await WorkflowService.ObtenerColaSupervisorAsync();
+        var todas = await WorkflowService.ObtenerTodasLasSolicitudesAsync();
+        _aprobadas = todas.Where(x => x.Solicitud.Estatus == EstatusSolicitud.Aprobada).OrderByDescending(x => x.Solicitud.FechaInicio).ToList();
+        _bitacora = await WorkflowService.ObtenerBitacoraGlobalAsync();
+        _heatmapFilas = await WorkflowService.ObtenerMapaCalorAsync(Array.Empty<int>(), _heatmapInicio, _heatmapDias);
+        _cargando = false;
+    }
+
+    private async Task DesplazarHeatmapAsync(int dias)
+    {
+        _heatmapInicio = dias == 0 ? Clock.Today : _heatmapInicio.AddDays(dias);
+        _heatmapFilas = await WorkflowService.ObtenerMapaCalorAsync(Array.Empty<int>(), _heatmapInicio, _heatmapDias);
+    }
+
+    private async Task CambiarVentanaHeatmapAsync(int nuevaVentana)
+    {
+        _heatmapDias = nuevaVentana;
+        _heatmapFilas = await WorkflowService.ObtenerMapaCalorAsync(Array.Empty<int>(), _heatmapInicio, _heatmapDias);
+    }
+
+    private async Task AprobarYNotificarAsync(string solicitudId)
+    {
+        _procesando = true;
+        var res = await WorkflowService.AprobarYNotificarTressAsync(solicitudId, AuthService.CurrentUser!.WindId, null);
+        _procesando = false;
+
+        MostrarToast(res.Exito ? res.Mensaje : string.Join(" ", res.Errores), !res.Exito);
+        if (res.Exito && res.CorreoGenerado is not null)
+        {
+            _correoPreview = res.CorreoGenerado;
+        }
+
+        await CargarTodoAsync();
+    }
+
+    private async Task VerCorreoTressAsync(string solicitudId)
+    {
+        _correoPreview = await WorkflowService.ObtenerVistaPreviaCorreoTressAsync(solicitudId, AuthService.CurrentUser!.WindId);
+    }
+
+    private async Task ConfirmarRechazoAsync(string comentario)
+    {
+        if (_solicitudARechazar is null) return;
+        var res = await WorkflowService.RechazarSolicitudAsync(_solicitudARechazar.Solicitud.SolicitudId, AuthService.CurrentUser!.WindId, comentario);
+        _solicitudARechazar = null;
+        MostrarToast(res.Exito ? res.Mensaje : string.Join(" ", res.Errores), !res.Exito);
+        await CargarTodoAsync();
+    }
+
+    private async Task ExportarCsvAsync()
+    {
+        var csv = await WorkflowService.ExportarAprobadasCsvAsync();
+        var archivo = $"Reporte_Vacaciones_Aprobadas_{Clock.Today:yyyyMMdd}.csv";
+        await Browser.DownloadTextFileAsync(archivo, csv, "text/csv;charset=utf-8", includeUtf8Bom: true);
+        MostrarToast($"Reporte {archivo} descargado correctamente.", false);
+    }
+
+    private void MostrarToast(string mensaje, bool esError)
+    {
+        _toastMensaje = mensaje;
+        _toastEsError = esError;
+    }
+}

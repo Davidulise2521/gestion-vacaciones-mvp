@@ -1,0 +1,75 @@
+<div>
+    <div class="stepper" role="list" aria-label="Progreso de solicitud">
+        <div class="step-node @ClasePaso(1)" role="listitem">
+            <div class="step-circle">@IconoPaso(1)</div>
+            <div class="step-label">Solicitada</div>
+        </div>
+        <div class="step-node @ClasePaso(2)" role="listitem">
+            <div class="step-circle">@IconoPaso(2)</div>
+            <div class="step-label">Revisión TL</div>
+        </div>
+        <div class="step-node @ClasePaso(3)" role="listitem">
+            <div class="step-circle">@IconoPaso(3)</div>
+            <div class="step-label">Aprobación Supervisor</div>
+        </div>
+        <div class="step-node @ClasePaso(4)" role="listitem">
+            <div class="step-circle">@IconoPaso(4)</div>
+            <div class="step-label">Notificada a Tress</div>
+        </div>
+    </div>
+
+    @if (Solicitud.Estatus == EstatusSolicitud.Aprobada && Solicitud.NotificadoTressAt.HasValue)
+    {
+        <div class="text-sm" style="color: var(--green-700); margin-top: 0.35rem;">
+            ✓ Notificación a <strong>TressAdmin@conduent.com</strong> registrada el @Solicitud.NotificadoTressAt.Value.ToString("dd/MM/yyyy HH:mm").
+        </div>
+    }
+    else if (Solicitud.Estatus == EstatusSolicitud.Rechazada)
+    {
+        <div class="alert alert-error" style="margin-top: 0.6rem; margin-bottom: 0;">
+            <strong>Solicitud rechazada / reprogramación sugerida:</strong> @Solicitud.Comentarios
+        </div>
+    }
+    else if (Solicitud.Estatus == EstatusSolicitud.Expirada)
+    {
+        <div class="alert alert-warning" style="margin-top: 0.6rem; margin-bottom: 0;">
+            <strong>Solicitud expirada:</strong> Superó la vigencia de 2 meses o la fecha solicitada sin aprobación definitiva.
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SolicitudVacaciones Solicitud { get; set; } = default!;
+
+    private string ClasePaso(int paso)
+    {
+        if (Solicitud.Estatus == EstatusSolicitud.Rechazada)
+        {
+            return paso == 1 ? "done" : paso == 2 ? "rejected" : "";
+        }
+
+        if (Solicitud.Estatus == EstatusSolicitud.Expirada)
+        {
+            return paso == 1 ? "done" : "";
+        }
+
+        return Solicitud.Estatus switch
+        {
+            EstatusSolicitud.PendienteTL => paso == 1 ? "done" : paso == 2 ? "current" : "",
+            EstatusSolicitud.PreAprobada => paso <= 2 ? "done" : paso == 3 ? "current" : "",
+            EstatusSolicitud.Aprobada => Solicitud.NotificadoTressAt.HasValue ? "done" : (paso <= 3 ? "done" : "current"),
+            _ => ""
+        };
+    }
+
+    private string IconoPaso(int paso)
+    {
+        var clase = ClasePaso(paso);
+        return clase switch
+        {
+            "done" => "✓",
+            "rejected" => "✕",
+            _ => paso.ToString()
+        };
+    }
+}

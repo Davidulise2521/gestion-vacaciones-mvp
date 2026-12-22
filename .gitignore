@@ -1,0 +1,17 @@
+# .NET
+bin/
+obj/
+out/
+publish/
+*.user
+*.suo
+*.cache
+.vs/
+.vscode/
+.idea/
+TestResults/
+*.trx
+*.coverage
+*.log
+.DS_Store
+Thumbs.db

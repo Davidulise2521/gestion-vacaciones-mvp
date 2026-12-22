@@ -1,0 +1,113 @@
+@using System.Globalization
+
+<div class="card">
+    <div class="card-header">
+        <div>
+            <h2 class="card-title">Calendario de Disponibilidad · @AreaNombre</h2>
+            <p class="card-desc">Haz clic en cualquier día en verde para seleccionar la fecha de inicio de tu solicitud.</p>
+        </div>
+        <div style="display: flex; align-items: center; gap: 0.45rem;">
+            <button type="button" class="btn btn-outline btn-sm" @onclick="MesAnteriorAsync">← Anterior</button>
+            <span class="cal-month-title" style="min-width: 145px; text-align: center;">@NombreMesActual</span>
+            <button type="button" class="btn btn-outline btn-sm" @onclick="MesSiguienteAsync">Siguiente →</button>
+        </div>
+    </div>
+
+    <div class="cal-weekdays" aria-hidden="true">
+        <div>Lun</div>
+        <div>Mar</div>
+        <div>Mié</div>
+        <div>Jue</div>
+        <div>Vie</div>
+        <div>Sáb</div>
+        <div>Dom</div>
+    </div>
+
+    <div class="cal-grid" role="grid" aria-label="Calendario mensual de disponibilidad">
+        @for (int i = 0; i < EspaciosIniciales; i++)
+        {
+            <div class="cal-cell cal-cell-empty" aria-hidden="true"></div>
+        }
+
+        @foreach (var dia in Dias)
+        {
+            var esSeleccionado = SeleccionInicio.HasValue && SeleccionFin.HasValue
+                && dia.Fecha >= SeleccionInicio.Value && dia.Fecha <= SeleccionFin.Value;
+            var claseEstado = dia.Estado switch
+            {
+                EstadoDiaCalendario.Disponible => "state-disponible",
+                EstadoDiaCalendario.CupoLleno => "state-cupo-lleno",
+                EstadoDiaCalendario.SolicitudPropia => "state-propia",
+                _ => "state-bloqueado"
+            };
+            var clickable = dia.Estado == EstadoDiaCalendario.Disponible;
+
+            if (clickable)
+            {
+                <button type="button"
+                        class="cal-cell @claseEstado @(esSeleccionado ? "is-selected" : "")"
+                        title="@dia.DescripcionPrivada"
+                        @onclick="() => OnDiaSeleccionado.InvokeAsync(dia.Fecha)">
+                    <span class="cal-day-num">@dia.Fecha.Day</span>
+                    <span class="cal-day-tag">@(esSeleccionado ? "Seleccionado" : "Disponible")</span>
+                </button>
+            }
+            else
+            {
+                <div class="cal-cell @claseEstado @(esSeleccionado ? "is-selected" : "")"
+                     title="@dia.DescripcionPrivada"
+                     aria-disabled="true">
+                    <span class="cal-day-num">@dia.Fecha.Day</span>
+                    <span class="cal-day-tag">
+                        @(dia.Estado == EstadoDiaCalendario.CupoLleno ? "Cupo de área lleno" : dia.Etiqueta)
+                    </span>
+                </div>
+            }
+        }
+    </div>
+
+    <div class="cal-legend">
+        <span class="legend-item"><span class="legend-swatch swatch-green"></span> Disponible para solicitar</span>
+        <span class="legend-item"><span class="legend-swatch swatch-gray"></span> Bloqueado (regla 15 días / &gt;2 meses)</span>
+        <span class="legend-item"><span class="legend-swatch swatch-red"></span> Cupo de área lleno</span>
+        <span class="legend-item"><span class="legend-swatch swatch-indigo"></span> Tu solicitud</span>
+        <span class="legend-item"><span class="legend-swatch swatch-selected"></span> Rango seleccionado</span>
+    </div>
+</div>
+
+@code {
+    private static readonly CultureInfo CulturaEs = new("es-MX");
+
+    [Parameter, EditorRequired] public string AreaNombre { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public int Anio { get; set; }
+    [Parameter, EditorRequired] public int Mes { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<CalendarioDiaDto> Dias { get; set; } = Array.Empty<CalendarioDiaDto>();
+    [Parameter] public DateOnly? SeleccionInicio { get; set; }
+    [Parameter] public DateOnly? SeleccionFin { get; set; }
+    [Parameter] public EventCallback<DateOnly> OnDiaSeleccionado { get; set; }
+    [Parameter] public EventCallback<(int Anio, int Mes)> OnCambiarMes { get; set; }
+
+    private string NombreMesActual => new DateOnly(Anio, Mes, 1).ToString("MMMM yyyy", CulturaEs);
+
+    private int EspaciosIniciales
+    {
+        get
+        {
+            var primero = new DateOnly(Anio, Mes, 1);
+            // Lunes = 0, Domingo = 6
+            return ((int)primero.DayOfWeek + 6) % 7;
+        }
+    }
+
+    private Task MesAnteriorAsync()
+    {
+        var prev = new DateOnly(Anio, Mes, 1).AddMonths(-1);
+        return OnCambiarMes.InvokeAsync((prev.Year, prev.Month));
+    }
+
+    private Task MesSiguienteAsync()
+    {
+        var next = new DateOnly(Anio, Mes, 1).AddMonths(1);
+        return OnCambiarMes.InvokeAsync((next.Year, next.Month));
+    }
+}

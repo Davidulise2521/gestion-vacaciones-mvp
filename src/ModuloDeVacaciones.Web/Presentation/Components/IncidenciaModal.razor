@@ -1,0 +1,125 @@
+@if (Visible)
+{
+    <div class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="inc-modal-title">
+        <div class="modal-dialog" style="max-width: 540px;">
+            <div class="modal-header">
+                <div>
+                    <h3 id="inc-modal-title" class="modal-title">Registro Rápido de Incidencia</h3>
+                    <div class="text-muted text-sm">Actualiza el puntaje de prioridad (últimos 90 días) sin bloquear solicitudes.</div>
+                </div>
+                <button type="button" class="modal-close" aria-label="Cerrar" @onclick="OnCancelar">✕</button>
+            </div>
+
+            <div class="modal-body">
+                @if (!string.IsNullOrWhiteSpace(_error))
+                {
+                    <div class="alert alert-error">@_error</div>
+                }
+
+                <div class="form-group">
+                    <label class="form-label" for="inc-emp">Colaborador</label>
+                    <select id="inc-emp" class="form-control" @bind="_selectedWindId">
+                        <option value="">-- Selecciona un colaborador --</option>
+                        @foreach (var emp in Equipo)
+                        {
+                            <option value="@emp.WindId">@emp.NombreCompleto (@emp.WindId)</option>
+                        }
+                    </select>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label class="form-label" for="inc-tipo">Tipo de incidencia</label>
+                        <select id="inc-tipo" class="form-control" value="@_tipo" @onchange="CambiarTipo">
+                            <option value="@TipoIncidencia.Falta">Falta injustificada</option>
+                            <option value="@TipoIncidencia.IncumplimientoProduccion">Incumplimiento de producción</option>
+                            <option value="@TipoIncidencia.Disciplinaria">Incidencia disciplinaria</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="inc-peso">Peso de penalización (pts)</label>
+                        <input id="inc-peso" type="number" min="1" max="50" class="form-control" @bind="_peso" />
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label" for="inc-fecha">Fecha de la incidencia</label>
+                    <input id="inc-fecha" type="date" class="form-control" @bind="_fecha" max="@Hoy.ToString("yyyy-MM-dd")" />
+                </div>
+
+                <div class="form-group" style="margin-bottom: 0;">
+                    <label class="form-label" for="inc-obs">Observaciones</label>
+                    <textarea id="inc-obs" class="form-control" rows="3" @bind="_observaciones"
+                              placeholder="Describe brevemente el hecho registrado (ej. falta sin justificante o meta semanal no alcanzada)."></textarea>
+                </div>
+            </div>
+
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline" @onclick="OnCancelar">Cancelar</button>
+                <button type="button" class="btn btn-primary" disabled="@_guardando" @onclick="GuardarAsync">
+                    @(_guardando ? "Guardando..." : "Registrar incidencia")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public IReadOnlyList<Empleado> Equipo { get; set; } = Array.Empty<Empleado>();
+    [Parameter] public DateOnly Hoy { get; set; }
+    [Parameter] public EventCallback OnCancelar { get; set; }
+    [Parameter] public EventCallback<(string WindId, TipoIncidencia Tipo, DateOnly Fecha, int Peso, string Observaciones)> OnGuardar { get; set; }
+
+    private string _selectedWindId = string.Empty;
+    private TipoIncidencia _tipo = TipoIncidencia.Falta;
+    private int _peso = 15;
+    private DateOnly _fecha;
+    private string _observaciones = string.Empty;
+    private string? _error;
+    private bool _guardando;
+    private bool _wasVisible;
+
+    protected override void OnParametersSet()
+    {
+        if (Visible && !_wasVisible)
+        {
+            _selectedWindId = Equipo.FirstOrDefault()?.WindId ?? string.Empty;
+            _tipo = TipoIncidencia.Falta;
+            _peso = PriorityScoringService.ObtenerPesoSugerido(_tipo);
+            _fecha = Hoy;
+            _observaciones = string.Empty;
+            _error = null;
+            _guardando = false;
+        }
+        _wasVisible = Visible;
+    }
+
+    private void CambiarTipo(ChangeEventArgs e)
+    {
+        if (Enum.TryParse<TipoIncidencia>(e.Value?.ToString(), out var parsed))
+        {
+            _tipo = parsed;
+            _peso = PriorityScoringService.ObtenerPesoSugerido(parsed);
+        }
+    }
+
+    private async Task GuardarAsync()
+    {
+        _error = null;
+        if (string.IsNullOrWhiteSpace(_selectedWindId))
+        {
+            _error = "Selecciona un colaborador.";
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(_observaciones))
+        {
+            _error = "Captura las observaciones de la incidencia.";
+            return;
+        }
+
+        _guardando = true;
+        await OnGuardar.InvokeAsync((_selectedWindId, _tipo, _fecha, _peso, _observaciones.Trim()));
+        _guardando = false;
+    }
+}
